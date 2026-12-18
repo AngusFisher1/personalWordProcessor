@@ -145,16 +145,18 @@ between two shortcuts is a test failure rather than a bug report.
 
 ```mermaid
 flowchart LR
-  A[".docx"] --> B["Import<br/>OOXML → model"]
-  A -. original package .-> V[("Preservation<br/>vault")]
-  B --> M[("Document model<br/>flat blocks, no pages")]
-  M --> R["Render"] --> P["Paginate<br/>measure · split · move"] --> S["Pages on screen"]
-  S -- "read back on save" --> M
-  M --> D["Changed paragraphs only"]
+  A[".docx in"] --> B["Import"]
+  A -. original .-> V[("Vault")]
+  B --> M[("Model")]
+  M --> R["Render"] --> P["Paginate"] --> S["Pages"]
+  S -- save --> M
+  M --> D["Diff"]
   V --> D --> O[".docx out"]
-  M --> T["Markdown · HTML · JSON"]
-  S --> F["Print → PDF"]
+  M --> T["MD / HTML / JSON"]
+  S --> F["PDF"]
 ```
+
+<sub>The model is a flat list of paragraphs with no idea what page anything is on; pages exist only on screen. On export, the diff rewrites just the paragraphs that changed and drops them back into the original package from the vault.</sub>
 
 ## Keyboard
 

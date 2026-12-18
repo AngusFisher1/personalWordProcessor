@@ -1,32 +1,18 @@
-# Recto
+# Recto — how it works
 
-**A browser-based word processor that renders documents as real 8.5 × 11 pages.**
-Text flows from page to page as you type, and printing produces a PDF that matches
-the screen one to one. Local-first, keyboard-driven, no cloud, no account, no ribbon.
+The long version. The [README](../README.md) shows what Recto does; this is
+how, and why each load-bearing decision went the way it did. Every number
+here was measured, most of them against a corpus of real documents that
+never left the machine they live on.
 
-![Recto — the editing view](docs/screenshots/01-editing.png)
-<sub>The bottom of page one, the break, and the top of page two — with the running header repeated. Every screenshot here is a capture of the running application; the document in them is invented.</sub>
-
-The browser has no native concept of a page. Pagination is implemented here by
-measuring content and moving DOM nodes between fixed-height page containers.
-
-```bash
-npm install
-npm run dev
-```
-
-`npm run build` type-checks and bundles to `dist/`.
-
-The screenshots in this file are captured from the running app by
-`npm run screenshots` (see [docs/screenshots.mjs](docs/screenshots.mjs)),
-which drives it in a real browser against an invented document. They were
-mockups once, and mockups drift — the first set showed a library with folders
-and a preview pane that this program has never had.
+Every screenshot is a capture of the running application, taken by
+[screenshots.mjs](screenshots.mjs); the animations in the README come from
+[gifs.mjs](gifs.mjs). The document in all of them is invented.
 
 ## Contents
 
 - [Stack](#stack)
-- [The workspace](#the-workspace) — [command palette](#the-command-palette), [formatting bar](#the-formatting-bar), [export sheet](#the-export-sheet), [library](#the-library), [history](#version-history), [styles](#the-styles-editor), [a phone](#a-phone), [palettes](#palettes)
+- [The workspace](#the-workspace) — [four zones](#four-zones), [the command registry](#the-command-registry), [command palette](#the-command-palette), [export sheet](#the-export-sheet), [library](#the-library), [history](#version-history), [styles](#the-styles-editor), [a phone](#a-phone), [palettes](#palettes)
 - [Geometry](#geometry) · [How it works](#how-it-works) · [Pagination](#the-two-pagination-paths) · [Line-level splitting](#line-level-splitting) · [Styles](#styles)
 - [Opening a .docx](#opening-a-docx) — [headings](#headings-when-the-document-does-not-say), [tables](#tables), [sections](#sections), [paragraph formatting](#direct-paragraph-formatting), [character formatting](#direct-character-formatting), [comments](#comments), [the preservation vault](#the-preservation-vault)
 - [Fidelity harness](#fidelity-harness) · [Printing to PDF](#printing-to-pdf) · [.docx export](#docx-export) · [Storage](#storage)
@@ -34,51 +20,113 @@ and a preview pane that this program has never had.
 
 ## Stack
 
-Vanilla TypeScript, Vite, and exactly one runtime dependency (`docx`, loaded
-lazily and only when you export). No framework: React's virtual DOM fights the
-direct node manipulation that is the core of this app. No rich-text library —
-writing the pagination layer is the point of the project.
+Vanilla TypeScript and Vite, with two runtime dependencies: `jszip`, to open
+and repack the original .docx package, and `docx`, loaded lazily and only
+when a document with no original package is exported. No framework: a
+virtual DOM fights the direct node manipulation that is the core of this
+app. No rich-text library — writing the pagination layer is the point of the
+project.
 
 ## The workspace
 
 The workspace is a darkroom. The only light in it is the page.
 
-![Find and replace](docs/screenshots/05-find-replace.png)
-<sub>Find and replace — the current match is solid accent, the rest tinted, and every match is ticked on the document map at the right edge.</sub>
+![The editing view](screenshots/01-editing.png)
+<sub>The bottom of page one, the labelled break, and the top of page two with the running header repeated. Navigation on the left, the format bar over the page, one line of state along the bottom.</sub>
 
+### Four zones
 
-**Persistent chrome never crosses the paper edge.** Everything floats in the
-gutter or sits in the rail, so the page is the only thing in the room that
-looks like a document. Page numbers, the page-break rules and the document map
-are drawn as an overlay on the canvas rather than inside the pages, which also
-means none of them can end up in the printed output.
+Each kind of control has exactly one home, so a new feature has an obvious
+place to go and nothing can creep:
 
-The one thing that does cross the edge is the formatting bar, and only while
-text is selected. It is drawn in the canvas overlay rather than inside a
-page - anything inside `.page` is inside the contenteditable and would print -
-and it is gone before the next character lands.
+| Zone | Holds | Never holds |
+|---|---|---|
+| **Navigation**, left, 260px | the document's name and save state, the outline, the library | formatting, settings, counts |
+| **Format bar**, over the page | paragraph style, B/I/U, alignment, size and colour, spacing, insert | anything about the document as a whole |
+| **Inspector**, right, hidden by default | paper, margins, body face, header and footer settings, print | anything that changes with the cursor |
+| **Status bar**, full width | page N of M, line and column, word count, page setup, save state, settings | anything you click often |
 
-The 248px rail holds what the file is (name, page and word count, save state),
-an outline built from the document's own headings, the page setup, and the
-controls. The gutter carries page numbers with a short leader line and a
-labelled rule at each break. The right-hand spine is a document map: one bar
-per page, with the visible slice marked in the accent. The status readout sits
-bottom-left in the gutter.
+The rule that sorts a control into a zone is a question: if it changes with
+the cursor it goes in the format bar, and if it changes with the file it
+goes in the inspector. The status bar is the only place a count appears, so
+there is never a second copy to disagree with the first.
 
-Every control calls `preventDefault` on mousedown and never takes focus. A
-control that takes focus destroys the document selection, and then Bold has
-nothing to apply itself to.
+`Ctrl+\` puts the navigation away and `Ctrl+.` brings the inspector out, and
+both are remembered across reloads under `wp:ui`. Every field of that state
+is validated on load, and a write that fails is swallowed: a full or blocked
+`localStorage` should cost you a remembered panel, never the panel itself.
+Below 1100px both panels float over the canvas instead of taking width from
+it.
+
+![Inspector](screenshots/10-inspector.png)
+<sub>Navigation put away, document settings out. Margins are a preset or four editable edges; the page reflows as each one is committed.</sub>
+
+The **format bar** is exactly the page's width and aligned with it, because
+it acts on what is on the page and a bar wider than the paper reads as part
+of the window instead. When the window is too narrow for everything,
+low-priority groups fold into the `⋯` overflow, which opens the command
+palette: nothing is hidden without somewhere to go.
+
+The **selection bubble** is for the mouse only. A selection made by
+dragging brings up bold, italic, underline and clear-formatting over the
+**first** line of the selection — not the centre of its bounding box, which
+on a multi-line selection is the middle of the paragraph rather than where
+the eye is. A selection made with Shift and the arrows brings up nothing,
+because the hands are already on the keys that do the same job.
+
+![Selection bubble](screenshots/02-selection.png)
+<sub>A mouse selection, and the bubble over its first line. A keyboard selection gets no bubble.</sub>
+
+**Persistent chrome never crosses the paper edge.** Page numbers, the
+page-break rules and the document map are drawn as an overlay on the canvas
+rather than inside the pages — anything inside `.page` is inside the
+`contenteditable` and would print. Every control calls `preventDefault` on
+mousedown and never takes focus, because a control that takes focus destroys
+the document selection, and then Bold has nothing to apply itself to.
+
+The **Settings** sheet (`Ctrl+,`) holds what belongs to the program rather
+than to a document: the theme, the six named styles, and a line about
+storage that is there to be reassuring rather than useful.
+
+![Settings](screenshots/11-settings.png)
+<sub>Each theme swatch is painted in its own palette, and each named style in its own treatment, so the list shows what a choice looks like rather than only what it is called.</sub>
+
+### The command registry
+
+Every action in the program is one `CommandDef` in one list: an id, a label,
+a category, an optional chord, and functions for whether it is checked,
+enabled or visible. The palette, the File menu, the format bar, the
+selection bubble and the keyboard handler all read from it. Nothing in the
+format bar knows what Bold does — it knows that `format.bold` exists, what
+it is called, whether it is on, and what its shortcut is.
+
+That is what makes three things true by construction rather than by care:
+
+- **A shortcut is written once.** The tooltip on a button, the hint in a
+  menu row and the palette's right-hand column all come from the same
+  string, formatted for the platform (`Ctrl+B`, `⌘B`).
+- **A conflict is a test failure, not a discovery.** `auditCommands` checks
+  for duplicate ids, duplicate chords, missing labels and chords it
+  cannot parse, and `test/registry.test.mjs` pins the cases most likely to
+  regress: `Ctrl+E` centres, it does not export.
+- **The list builds in Node.** Actions are injected rather than imported, so
+  the whole registry — 96 commands — can be built with stubs and audited
+  without a DOM.
+
+`Mod` means the platform's own modifier and only that one: on a Mac `⌘K`
+opens the palette and `Ctrl+K` does nothing, because a chord that answers to
+both is a chord that steals a key from the text field you are typing in.
 
 ### The command palette
 
-![Command palette](docs/screenshots/03-command-palette.png)
-<sub>Two letters into `ex`. Matching is a scored subsequence — every letter in order, word-initial letters worth more — so `exh` would narrow this to Export HTML alone.</sub>
+![Command palette](screenshots/03-command-palette.png)
+<sub>Two letters into `ex`. Matching is a scored subsequence — every letter in order, word-initial letters worth more — so `exh` would put Export HTML at the top.</sub>
 
 
-`Cmd/Ctrl+K`. Every command in the program, reachable by typing part of its
-name: six styles, twelve palettes, two margin presets, five export formats
-and a dozen actions. The rail is where you go to find out what exists; this
-is where you go when you already know.
+`Ctrl+K` (`⌘K` on a Mac). Every command in the registry — 96 of them —
+reachable by typing part of its name. Opened empty, it lists the commands
+you used last, so the second time you want something it is already
+selected.
 
 Two details it has to get right:
 
@@ -88,33 +136,25 @@ Two details it has to get right:
   input stole is applied to nothing.
 - **Matching is a scored subsequence**, not a fuzzy library: every letter in
   order, with consecutive letters and word-initial letters worth more, and a
-  short label beating a long one. `exh` finds Export HTML.
+  short label beating a long one. `exh` ranks Export HTML first.
 
 The list is rebuilt each time it opens, so the ticks beside the current style
 and the current palette are the current ones.
 
-### The formatting bar
+### Find and replace
 
-![Formatting bar](docs/screenshots/02-selection.png)
-<sub>A selection brings up inline formatting and nothing else. It is gone before the next character lands.</sub>
+![Find and replace](screenshots/05-find-replace.png)
+<sub>The current match is solid accent, the rest tinted, and every match is ticked on the document map at the right edge.</sub>
 
-
-Selecting a phrase and reaching 250px left to bold it is the most repeated
-gesture in the program. A small bar appears over the selection with the
-paragraph style, bold, italic and underline, positioned over the **first**
-line of the selection rather than the centre of its bounding box, which on a
-multi-line selection is the middle of the paragraph rather than where the eye
-is.
-
-It is coalesced on a timer rather than a frame. `selectionchange` fires for
-every character of a drag and each update measures, so batching is necessary,
-but `requestAnimationFrame` does not run at all when the page is considered
-hidden, and a bar that never appears in an embedded view is worse than one
-that measures a millisecond late.
+`Ctrl+F`. Match case, whole word or a regular expression; replace one or
+all. Matches are wrapped in marker spans that the DOM-to-model reader
+unwraps on the way back, so a highlight can never be saved or exported, and
+each one is ticked on the document map so you can see where in a long
+document the rest of them are.
 
 ### The export sheet
 
-![Export sheet](docs/screenshots/07-export.png)
+![Export sheet](screenshots/07-export.png)
 <sub>Every format costs something different, and the sheet says so at the moment of choosing. The Word line reads differently for a document that came from a .docx and still has its original package.</sub>
 
 
@@ -137,11 +177,11 @@ has no original would be a lie told at exactly the wrong moment.
 
 ### The library
 
-![Document library](docs/screenshots/04-library.png)
+![Document library](screenshots/04-library.png)
 <sub>The FILES tab: type-to-filter, a recency fade down the list, page and word counts kept in the index so nothing has to be loaded to list it, and the one command that gets everything out.</sub>
 
 
-The rail's FILES tab lists every document, newest first, with a recency fade
+The navigation panel's FILES tab (`Ctrl+O`) lists every document, newest first, with a recency fade
 down the list. Typing two or more letters searches the **text** of every
 document, not just its title, with a match count and the line the phrase is
 on so you can tell which document it is without opening it. No index: sixty
@@ -180,7 +220,7 @@ restore, or it would become a second document in the library.
 
 ### The styles editor
 
-The six named styles are the document's own. A resume set in 10pt and a
+In Settings. The six named styles are the document's own. A resume set in 10pt and a
 report set in 12pt are both right, so the overrides live on the **document**
 — a global preference would be wrong in one of them.
 
@@ -204,8 +244,8 @@ device, as it does for any fixed-width page. Measurement is untouched, the
 caret lands where it looks like it should, and print still matches the screen
 because the screen is still 816 pixels of paper. The rail becomes a drawer;
 the document map and the gutter page numbers go, because they are for a mouse
-and a wide window; the readout stays, because it is the only thing that says
-where you are.
+and a wide window; the status bar stays, because it is the only thing that
+says where you are.
 
 Mobile is a coarse pointer **and** a narrow screen. Either alone is the wrong
 test: a touchscreen laptop has a coarse pointer and plenty of room, and a
@@ -228,9 +268,18 @@ page itself stays white in all of them, because it is paper.
 | Plum — dusty rose on violet black | |
 | Noir — white on pure black | |
 
-The choice is remembered in `localStorage`.
+Chosen in Settings or from the palette (type `theme`), and remembered in
+`localStorage`.
 
-![Light palette](docs/screenshots/09-light.png)
+Every text colour clears WCAG AA's 4.5:1 against every surface it sits on,
+in all twelve. 44 pairs failed before a contrast pass, and all of them were
+small text — the mono metadata is 8.5 to 11px. The fix moved tokens rather
+than patching the places they showed up: `dim` alone is one value on three
+backgrounds in twelve palettes. Each token was moved toward its own
+palette's `hi` rather than toward black or white, so a theme keeps its
+character instead of converging on grey.
+
+![Light palette](screenshots/09-light.png)
 <sub>Moss on stone — one of the five light palettes. The page stays #FFFFFF in all twelve, because it is paper.</sub>
 
 
@@ -263,24 +312,33 @@ All geometry is in CSS pixels at 96px per inch, and the numbers are exact.
 
 | File | Role |
 |---|---|
-| `main.ts` | entry, toolbar composition, event wiring, autosave |
-| `ui.ts` | control widgets: buttons and dropdown menus |
+| `main.ts` | entry, the command actions, event wiring, autosave |
+| `registry.ts` | the command registry: lookup, chords, recents, the audit |
+| `command-list.ts` | every command the program has, built from injected actions |
+| `uistate.ts` | which panels are open, remembered and validated |
+| `shell.ts` | navigation panel, gutter, document map, status bar |
+| `formatbar.ts` | the format bar pinned over the page |
+| `bubble.ts` | the selection bubble, for mouse selections |
+| `inspector.ts` | document settings: paper, margins, body face, header and footer |
+| `settings.ts` | the Settings sheet: theme, named styles, storage |
 | `commandbar.ts` | the command palette |
+| `exportsheet.ts` | the export sheet, and what each format costs |
+| `find.ts`, `findbar.ts` | find and replace |
+| `ui.ts` | menus and small widgets |
 | `ask.ts` | one question, one answer |
 | `insert.ts` | making tables, images, links and page breaks |
+| `tables.ts` | cell navigation, column resizing, row and column edits |
 | `runs.ts` | character formatting: read, drawn, edited |
+| `media.ts` | pictures, by package path |
 | `versions.ts` | version history, in IndexedDB |
 | `mobile.ts` | the phone layout |
-| `formatbar.ts` | the formatting bar over a selection |
-| `exportsheet.ts` | the export sheet, and what each format costs |
 | `theme.ts` | the twelve palettes, as ten tokens each |
-| `shell.ts` | the workspace chrome: rail, gutter, document map, readout |
 | `model.ts` | `Block`, `Doc`, geometry constants, id generation |
 | `styles.ts` | the six named styles; emitted as `.s-<StyleId>` CSS at startup |
 | `render.ts` | model → DOM, DOM → model, the inline sanitizer |
 | `paginate.ts` | measurement, height cache, page assignment, normalization |
 | `caret.ts` | serialize and restore the caret across node moves |
-| `commands.ts` | toolbar actions, Enter/Backspace/Delete, shortcuts |
+| `commands.ts` | Enter, Backspace and Delete, inline formatting |
 | `paste.ts` | clipboard sanitizer and block mapping |
 | `persist.ts` | localStorage, JSON import/export, filename sanitizing |
 | `export-text.ts` | Markdown and HTML out |
@@ -293,7 +351,7 @@ All geometry is in CSS pixels at 96px per inch, and the numbers are exact.
 | `docx-infer.ts` | what a paragraph is when the document does not say |
 | `docx-package.ts` | the preservation vault: unzip, repack, keep the original |
 | `docx-body.ts` | model back to a document.xml body, for imported files |
-| `styles.css` | page geometry, print rules |
+| `styles.css` | the four zones, page geometry, print rules |
 
 A few decisions are load-bearing:
 
@@ -413,12 +471,12 @@ style dropdown, the Enter key and the .docx exporter.
 
 | Style | Size / weight | Enter produces |
 |---|---|---|
-| Name | 24px bold | Contact |
-| Contact | 10px | Body |
-| SectionHeading | 12px bold, uppercase, bottom rule | Body |
-| JobTitle | 11px bold | Body |
-| Body | 11px, line-height 1.35 | Body |
-| Bullet | 11px, hanging indent 14px | Bullet |
+| Name | 24pt bold | Contact |
+| Contact | 10pt | Body |
+| SectionHeading | 12pt bold, uppercase, bottom rule | Body |
+| JobTitle | 11pt bold | Body |
+| Body | 11pt on 16pt | Body |
+| Bullet | 11pt, hanging indent | Bullet |
 
 Pressing Enter at the end of a block creates the next style in that table;
 pressing it mid-block splits and both halves keep the current style, as in Word.
@@ -426,7 +484,8 @@ Backspace at offset 0 merges into the previous block and adopts its style.
 
 ## Opening a .docx
 
-**Open .docx** in the toolbar, or drop a file onto the page.
+**Open Word document…** in the File menu (click the document's name) or the
+palette, or drop a file onto the page.
 
 The OOXML is parsed directly rather than converted through HTML. Libraries
 like mammoth produce HTML and throw away the style definitions, numbering and
@@ -519,7 +578,7 @@ repair the file. Cell selection spanning multiple cells is out of scope.
 
 ### Sections
 
-![Header and footer editing](docs/screenshots/06-header-footer.png)
+![Header and footer editing](screenshots/06-header-footer.png)
 <sub>Header and footer editing. The body drops to 16% rather than locking, so the page still reads as a page, and the editable region is outlined in the accent. Esc returns to the body.</sub>
 
 
@@ -560,9 +619,9 @@ So geometry is a property of position, not of the document:
   document does not use.
 
 The gutter labels a break that crosses sections `SECTION BREAK` in the
-accent, and the rail's PAGE SETUP describes the page the caret is on rather
-than the document, reading the geometry back off the page element so the
-panel cannot disagree with what is on screen.
+accent, and the page setup in the status bar describes the page the caret is on
+rather than the document, reading the geometry back off the page element so
+it cannot disagree with what is on screen.
 
 ### Direct paragraph formatting
 
@@ -605,11 +664,12 @@ Four things this has to get right:
   a trailing `w:sectPr` and write the section's alignment onto the paragraph.
 
 Only a paragraph whose formatting actually changed is rewritten; everything
-else still exports byte-identically. Alignment is on the formatting bar and
+else still exports byte-identically. Alignment is on the format bar and
 on Word's own `Ctrl+L`/`E`/`R`/`J`, which is why the export sheet moved to
-`Ctrl+Shift+E`. Indents, spacing and line spacing are in the rail's
-**Paragraph** menu and in the command palette, along with *Clear direct
-formatting*, which takes a paragraph back to its named style.
+`Ctrl+Shift+E`. Line spacing is in the format bar's **Spacing** menu, and
+space before and after are in the command palette, along with *Clear direct
+formatting*, which takes a paragraph back to its named style. Indents are
+read, drawn and written back, but have no control of their own yet.
 
 ### Direct character formatting
 
@@ -776,8 +836,9 @@ Two notes on what the assertions mean:
 
 ## Printing to PDF
 
-Use the **Print / PDF** button, which forces a reflow and waits for fonts
-before opening the dialog.
+Use **Print / save as PDF** — `Ctrl+P`, the File menu, or the inspector's
+Print section. It waits for fonts and forces a reflow before opening the
+dialog.
 
 In the browser's print dialog you must set:
 
@@ -801,13 +862,13 @@ Notes:
 - **Page breaks are not exported.** Word repaginates on its own and forcing our
   breaks in would fight it. Expect the .docx to break pages in different places
   than the PDF.
-- Font sizes are rounded to the nearest half point (Word's smallest unit), so
-  11px becomes 8.5pt rather than exactly 8.25pt.
-- The document font is Calibri, matching the on-screen stack.
+- Sizes are held in points and written as half-points, Word's own unit, so
+  nothing is rounded on the way out.
+- The document face is Source Serif 4, matching the screen.
 
 ## Storage
 
-![Empty state](docs/screenshots/08-empty.png)
+![Empty state](screenshots/08-empty.png)
 <sub>A new document: one page, one caret, and an outline waiting for its first heading. Nothing has been loaded from anywhere.</sub>
 
 
@@ -816,11 +877,11 @@ at `wp:docs`. Everything on a document that is not its blocks - headers,
 footers, title-page and even/odd flags, sections - is validated and carried
 back in on load; dropping any of it is silent, and a document that reloads
 looking almost right with its letterhead simply gone is the worst kind of
-bug to notice late. If storage is full the save fails visibly in the toolbar rather
+bug to notice late. If storage is full the save fails visibly in the save state rather
 than silently — export JSON at that point to keep your work. JSON export writes
 the `Doc` verbatim; import validates that `blocks` is an array and every
 `styleId` is known before replacing the document. Markdown, HTML and the
-bulk library export are described under **Format independence** above.
+bulk library export are described under **Format independence** below.
 
 ## Format independence
 
@@ -839,7 +900,7 @@ that nothing here depends on it, or on this program:
 | Markdown | ATX and setext headings, lists, pipe tables, emphasis, links, code spans, quotes |
 | JSON | validated against the model before it replaces the document |
 
-**Export whole library…**, in the File menu and at the foot of the FILES tab,
+**Export everything…**, in the File menu and at the foot of the FILES tab,
 writes every document in one command: a zip of `markdown/`, `json/` and
 `html/`, a `manifest.json`, and a `README.md` listing what is in it. It reads
 from storage rather than from each document's vault, because a vault lives in
@@ -911,8 +972,10 @@ Run these in order; all pass as of the last change.
    (including Word's `MsoListParagraph` paragraphs with the glyph inlined as
    text); Google Docs' `<b style="font-weight:normal">` wrapper does not bold
    the document; emphasis carried as `<span style="font-weight:700">` is kept.
-8. **Font race** — no web fonts are loaded, so pagination is correct on first
-   paint rather than corrected a moment later. The stylesheet is a
+8. **Font race** — the faces come from Google Fonts with `display=swap`, so
+   the first layout may be measured in a fallback. When `document.fonts`
+   settles the height cache is cleared and the document re-measured, and
+   printing waits for fonts before it reflows. The stylesheet is a
    render-blocking `<link>` so the first measurement is never unstyled.
 9. **Undo depth** — type, restyle, paste, then undo four times. Each step
    reverses cleanly with the caret restored, and undo stops at the baseline.

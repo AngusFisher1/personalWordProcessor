@@ -19,6 +19,7 @@
     "test:text": "npm run build:harness && node test/text.test.mjs",
     "test:section": "npm run build:harness && node test/section.test.mjs",
     "screenshots": "node docs/screenshots.mjs",
+    "gifs": "node docs/gifs.mjs && python docs/gif.py",
     "test:format": "npm run build:harness && node test/format.test.mjs",
     "test:run": "npm run build:harness && node test/run.test.mjs",
     "test:pagination": "node test/pagination.mjs",

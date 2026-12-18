@@ -6,3 +6,4 @@ test/build
 test/corpus/*
 !test/corpus/README.md
 test/baselines
+docs/.frames

@@ -152,11 +152,11 @@ flowchart LR
   S -- save --> M
   M --> D["Diff"]
   V --> D --> O[".docx out"]
-  M --> T["MD / HTML / JSON"]
+  M --> T["Exports"]
   S --> F["PDF"]
 ```
 
-<sub>The model is a flat list of paragraphs with no idea what page anything is on; pages exist only on screen. On export, the diff rewrites just the paragraphs that changed and drops them back into the original package from the vault.</sub>
+<sub>The model is a flat list of paragraphs with no idea what page anything is on; pages exist only on screen. Markdown, HTML and JSON come straight from the model; on .docx export, the diff rewrites just the paragraphs that changed and drops them back into the original package from the vault.</sub>
 
 ## Keyboard
 

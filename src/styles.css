@@ -357,6 +357,18 @@ body {
   color: var(--dim);
 }
 
+/* The middle zone: format bar over the scroller. It takes whatever width
+   the panels leave, and the page centres in it. */
+#canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  overflow: hidden;
+}
+
 #doc {
   flex: 1 1 auto;
   overflow: auto;
@@ -918,31 +930,13 @@ body.col-resizing { user-select: none; }
 }
 
 
-/* ---------- the formatting bar over a selection ----------
-   In the canvas overlay, not inside a page: anything inside .page is inside
-   the contenteditable and would print. */
-.formatbar {
-  position: absolute;
-  z-index: 45;
-  /* The canvas inherits the document's ink colour, which is black on white
-     paper; the bar is chrome and takes the chrome's. */
-  color: var(--mid);
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.55);
-  animation: fb-in 90ms ease-out;
-}
+/* ---------- format bar and bubble: shared controls ----------
+   The keyframes and buttons below are used by both the pinned bar and the
+   selection bubble. The bubble lives in the canvas overlay, not inside a
+   page: anything inside .page is inside the contenteditable and would print. */
 @keyframes fb-in {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .formatbar { animation: none; }
 }
 .fb-btn {
   display: flex;
@@ -970,21 +964,21 @@ body.col-resizing { user-select: none; }
 }
 /* Alignment, drawn rather than lettered: three bars laid out the way the
    paragraph would be. */
-.fb-align {
+.fb-alignbtn {
   flex-direction: column;
   justify-content: center;
   gap: 2.5px;
   width: 26px;
   padding: 0 5px;
 }
-.fb-align i {
+.fb-alignbtn i {
   display: block;
   height: 1.5px;
   background: currentColor;
   opacity: 0.85;
 }
-.fb-align-center i { margin: 0 auto; }
-.fb-align-right i { margin-left: auto; }
+.fb-alignbtn.fb-align-center i { margin: 0 auto; }
+.fb-alignbtn.fb-align-right i { margin-left: auto; }
 
 .fb-b { font-weight: 700; }
 .fb-i { font-style: italic; }
@@ -1219,6 +1213,9 @@ body.is-mobile #canvas {
   padding: var(--s2) 0 0;
 }
 .formatbar {
+  /* The canvas inherits the document's ink colour, which is black on white
+     paper; the bar is chrome and takes the chrome's. */
+  color: var(--mid);
   display: flex;
   align-items: center;
   gap: var(--s1);
